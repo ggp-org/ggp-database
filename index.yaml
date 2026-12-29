@@ -1,0 +1,88 @@
+# Composite Datastore indexes for ggp-database (converted from legacy war/WEB-INF/datastore-indexes.xml).
+# Deploy with: gcloud datastore indexes create index.yaml --project=ggp-database --billing-project=ggp-database --quiet
+indexes:
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: startTime
+
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: startTime
+        direction: desc
+
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: playerNamesFromHost
+      - name: startTime
+
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: playerNamesFromHost
+      - name: startTime
+        direction: desc
+
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: gameMetaURL
+      - name: startTime
+
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: gameMetaURL
+      - name: startTime
+        direction: desc
+
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: tournamentNameFromHost
+      - name: startTime
+
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: tournamentNameFromHost
+      - name: startTime
+        direction: desc
+
+  - kind: CondensedMatch
+    properties:
+      - name: hashedMatchHostPK
+      - name: isCompleted
+      - name: startTime
+        direction: desc
+
+  - kind: CondensedMatch
+    properties:
+      - name: gameMetaURL
+      - name: startTime
+
+  - kind: CondensedMatch
+    properties:
+      - name: gameMetaURL
+      - name: startTime
+        direction: desc
+
+  - kind: CondensedMatch
+    properties:
+      - name: isCompleted
+      - name: isAborted
+      - name: startTime
+        direction: desc
+
+  - kind: CondensedMatch
+    properties:
+      - name: playerNamesFromHost
+      - name: startTime
+
+  - kind: CondensedMatch
+    properties:
+      - name: playerNamesFromHost
+      - name: startTime
+        direction: desc
