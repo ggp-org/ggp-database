@@ -92,7 +92,11 @@ public final class DatabaseServer {
                 ctx.status(404).result("{\"error\":\"Query not found\"}");
                 return;
             }
-            ctx.header("Cache-Control", "public, max-age=15, s-maxage=15, stale-while-revalidate=60");
+            if (rpc.startsWith("filter,recent,") || rpc.startsWith("filterActive")) {
+                ctx.header("Cache-Control", "public, max-age=5, s-maxage=5, stale-while-revalidate=15");
+            } else {
+                ctx.header("Cache-Control", "public, max-age=15, s-maxage=15, stale-while-revalidate=60");
+            }
             ctx.result(result.get().toString());
         });
 
@@ -235,7 +239,10 @@ public final class DatabaseServer {
                 if (!matchId.isEmpty() && !matchId.equals(matchKey)) {
                     sseBroadcaster.publish("match:" + matchId, "update", eventJson);
                 }
-                if (!hostHash.isEmpty()) {
+                sseBroadcaster.publish("query:filter,recent,all", "update", eventJson);
+                if (hostHash.isEmpty()) {
+                    sseBroadcaster.publish("query:filter,recent,unsigned", "update", eventJson);
+                } else {
                     sseBroadcaster.publish("query:filter,recent," + hostHash, "update", eventJson);
                     if (!gameMetaUrl.isEmpty()) {
                         sseBroadcaster.publish("query:filterGame,recent," + hostHash + "," + gameMetaUrl, "update", eventJson);

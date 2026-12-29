@@ -147,4 +147,47 @@ class DatabaseServerTest {
         assertEquals("", DatabaseServer.extractMatchKeyFromUrl("https://matches.ggp.org/health"));
         assertEquals("", DatabaseServer.extractMatchKeyFromUrl(""));
     }
+
+    @Test
+    void setsShortCacheControlOnRecentAndActiveQueriesAndDefaultsIsAbortedFalse() throws Exception {
+        HttpResponse<String> recent = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/query/filter,recent,all")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, recent.statusCode());
+        assertEquals(
+            "public, max-age=5, s-maxage=5, stale-while-revalidate=15",
+            recent.headers().firstValue("Cache-Control").orElse("")
+        );
+
+        HttpResponse<String> active = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/query/filterActive,recent,all")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, active.statusCode());
+        assertEquals(
+            "public, max-age=5, s-maxage=5, stale-while-revalidate=15",
+            active.headers().firstValue("Cache-Control").orElse("")
+        );
+
+        var key = com.google.cloud.datastore.Key.newBuilder(
+            "test-project",
+            CondensedMatchCodec.KIND,
+            "https://matches.ggp.org/matches/test123/"
+        ).build();
+        String json = """
+            {
+              "matchId": "tiltyard.ticTacToe.1",
+              "startTime": 1700000000000,
+              "startClock": 30,
+              "playClock": 15,
+              "gameMetaURL": "https://games.ggp.org/base/games/ticTacToe/v0/",
+              "playerNamesFromHost": ["p1", "p2"],
+              "isCompleted": false
+            }
+            """;
+        var entity = CondensedMatchCodec.fromFullMatchJson(key, "https://matches.ggp.org/matches/test123/", json);
+        assertTrue(entity.contains("isAborted"));
+        assertEquals(false, entity.getBoolean("isAborted"));
+    }
 }

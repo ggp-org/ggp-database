@@ -159,11 +159,11 @@ public final class CondensedMatchCodec {
             .set("allErrors", allErrors)
             .set("allErrorsForSomePlayer", allErrorsForSomePlayer)
             .set("isCompleted", full.optBoolean("isCompleted", false))
+            .set("isAborted", full.optBoolean("isAborted", false))
             .set("gameMetaURL", full.getString("gameMetaURL"))
             .set("lastUpdated", Timestamp.ofTimeSecondsAndNanos(Instant.now().getEpochSecond(), 0));
 
         if (hashedHostPk != null) b.set("hashedMatchHostPK", hashedHostPk);
-        if (full.has("isAborted")) b.set("isAborted", full.getBoolean("isAborted"));
         if (full.has("tournamentNameFromHost")) b.set("tournamentNameFromHost", full.getString("tournamentNameFromHost"));
         if (full.has("scrambled")) b.set("scrambled", full.getBoolean("scrambled"));
         if (full.has("weight")) b.set("weight", full.getDouble("weight"));
