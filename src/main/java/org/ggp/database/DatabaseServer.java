@@ -224,11 +224,15 @@ public final class DatabaseServer {
                 datastore.put(condensed);
 
                 String matchId = DatastoreClients.getStringOrDefault(condensed, "matchId", "");
+                String matchKey = extractMatchKeyFromUrl(matchUrl);
                 String hostHash = DatastoreClients.getStringOrDefault(condensed, "hashedMatchHostPK", "");
                 String gameMetaUrl = DatastoreClients.getStringOrDefault(condensed, "gameMetaURL", "");
                 String eventJson = CondensedMatchCodec.toJson(condensed).toString();
 
-                if (!matchId.isEmpty()) {
+                if (!matchKey.isEmpty()) {
+                    sseBroadcaster.publish("match:" + matchKey, "update", eventJson);
+                }
+                if (!matchId.isEmpty() && !matchId.equals(matchKey)) {
                     sseBroadcaster.publish("match:" + matchId, "update", eventJson);
                 }
                 if (!hostHash.isEmpty()) {
@@ -264,6 +268,29 @@ public final class DatabaseServer {
                 && uri.getPath().startsWith("/matches/");
         } catch (IllegalArgumentException e) {
             return false;
+        }
+    }
+
+    static String extractMatchKeyFromUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return "";
+        }
+        try {
+            String path = URI.create(rawUrl.trim()).getPath();
+            if (path == null) {
+                return "";
+            }
+            String prefix = "/matches/";
+            int idx = path.indexOf(prefix);
+            if (idx < 0) {
+                return "";
+            }
+            String rest = path.substring(idx + prefix.length());
+            int slash = rest.indexOf('/');
+            String key = slash >= 0 ? rest.substring(0, slash) : rest;
+            return key.trim();
+        } catch (IllegalArgumentException e) {
+            return "";
         }
     }
 

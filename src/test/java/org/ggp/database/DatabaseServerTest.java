@@ -124,4 +124,18 @@ class DatabaseServerTest {
         assertTrue(urls.contains("https://games.ggp.org/dresden/games/ticTacToe/v0/"));
         assertTrue(urls.contains("http://games.ggp.org/dresden/games/ticTacToe/v0/"));
     }
+
+    @Test
+    void extractsMatchKeyFromSpectatorUrls() {
+        assertEquals(
+            "f7fd014a92b7612167f0bc74eea7c7c1ad3a08fb",
+            DatabaseServer.extractMatchKeyFromUrl("https://matches.ggp.org/matches/f7fd014a92b7612167f0bc74eea7c7c1ad3a08fb/")
+        );
+        assertEquals(
+            "abc123",
+            DatabaseServer.extractMatchKeyFromUrl("http://matches.ggp.org/matches/abc123")
+        );
+        assertEquals("", DatabaseServer.extractMatchKeyFromUrl("https://matches.ggp.org/health"));
+        assertEquals("", DatabaseServer.extractMatchKeyFromUrl(""));
+    }
 }
