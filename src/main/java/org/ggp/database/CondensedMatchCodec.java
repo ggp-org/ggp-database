@@ -19,8 +19,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.ggp.base.util.crypto.BaseHashing;
-import org.ggp.base.util.crypto.SignableJSON;
 import org.ggp.cloud.datastore.DatastoreClients;
+import org.ggp.cloud.security.MatchSignatures;
 
 /**
  * Translates between legacy JDO {@code CondensedMatch} Datastore entities and JSON,
@@ -79,8 +79,8 @@ public final class CondensedMatchCodec {
     public static Entity fromFullMatchJson(Key key, String matchUrl, String rawFullJson)
         throws JSONException, InvalidSignatureException {
         JSONObject full = new JSONObject(rawFullJson);
-        if (SignableJSON.isSignedJSON(full)) {
-            if (!SignableJSON.verifySignedJSON(full)) {
+        if (MatchSignatures.isSignedJson(full)) {
+            if (!MatchSignatures.verifySignedJson(full)) {
                 throw new InvalidSignatureException("Match signature invalid");
             }
         } else if (full.has("matchHostPK")) {

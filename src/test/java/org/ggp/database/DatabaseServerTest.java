@@ -190,4 +190,45 @@ class DatabaseServerTest {
         assertTrue(entity.contains("isAborted"));
         assertEquals(false, entity.getBoolean("isAborted"));
     }
+
+    @Test
+    void verifiesLegacyA0AndModernA1SignedMatchesAndRejectsTamperedA1() throws Exception {
+        var kp = org.ggp.base.util.crypto.BaseCryptography.generateKeys();
+        var key = com.google.cloud.datastore.Key.newBuilder(
+            "test-project",
+            CondensedMatchCodec.KIND,
+            "https://matches.ggp.org/matches/signed123/"
+        ).build();
+
+        var a0 = new external.JSON.JSONObject()
+            .put("matchId", "tiltyard.ticTacToe.a0")
+            .put("startTime", 1700000000000L)
+            .put("startClock", 30)
+            .put("playClock", 15)
+            .put("gameMetaURL", "https://games.ggp.org/base/games/ticTacToe/v0/")
+            .put("playerNamesFromHost", new external.JSON.JSONArray().put("p1").put("p2"))
+            .put("isCompleted", true);
+        org.ggp.base.util.crypto.SignableJSON.signJSON(a0, kp.thePublicKey, kp.thePrivateKey);
+        var a0Entity = CondensedMatchCodec.fromFullMatchJson(key, "https://matches.ggp.org/matches/signed123/", a0.toString());
+        assertEquals("tiltyard.ticTacToe.a0", a0Entity.getString("matchId"));
+
+        var a1 = new external.JSON.JSONObject()
+            .put("matchId", "tiltyard.ticTacToe.a1")
+            .put("startTime", 1700000000000L)
+            .put("startClock", 30)
+            .put("playClock", 15)
+            .put("gameMetaURL", "https://games.ggp.org/base/games/ticTacToe/v0/")
+            .put("playerNamesFromHost", new external.JSON.JSONArray().put("p1").put("p2"))
+            .put("isCompleted", true);
+        org.ggp.cloud.security.MatchSignatures.signJson(a1, kp.thePublicKey, kp.thePrivateKey);
+        assertTrue(a1.getString("matchHostSignature").startsWith("A1"));
+        var a1Entity = CondensedMatchCodec.fromFullMatchJson(key, "https://matches.ggp.org/matches/signed123/", a1.toString());
+        assertEquals("tiltyard.ticTacToe.a1", a1Entity.getString("matchId"));
+
+        a1.put("isCompleted", false);
+        org.junit.jupiter.api.Assertions.assertThrows(
+            CondensedMatchCodec.InvalidSignatureException.class,
+            () -> CondensedMatchCodec.fromFullMatchJson(key, "https://matches.ggp.org/matches/signed123/", a1.toString())
+        );
+    }
 }
