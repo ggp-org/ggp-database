@@ -87,7 +87,7 @@ public final class MatchQueryService {
                 if (params.isEmpty() || params.peek().isEmpty()) return null;
                 filters.add(PropertyFilter.eq("tournamentNameFromHost", params.pop()));
             }
-            case "filterActiveSet" -> {
+            case "filterActive", "filterActiveSet" -> {
                 long sixHoursAgo = System.currentTimeMillis() - SIX_HOURS_MS;
                 filters.add(PropertyFilter.eq("isCompleted", false));
                 filters.add(PropertyFilter.eq("isAborted", false));

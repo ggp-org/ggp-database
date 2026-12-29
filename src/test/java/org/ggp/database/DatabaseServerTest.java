@@ -73,6 +73,15 @@ class DatabaseServerTest {
         assertTrue(query.body().contains("queryMatches"));
         assertEquals("86400", query.headers().firstValue("Access-Control-Max-Age").orElse(""));
 
+        for (String verb : List.of("filterActive", "filterActiveSet")) {
+            HttpResponse<String> activeQuery = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/query/" + verb + ",recent,all")).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, activeQuery.statusCode(), "Expected 200 for " + verb);
+            assertTrue(activeQuery.body().contains("queryMatches"));
+        }
+
         HttpResponse<String> report = client.send(
             HttpRequest.newBuilder(URI.create(baseUrl + "/reports/host/tiltyard")).GET().build(),
             HttpResponse.BodyHandlers.ofString()
