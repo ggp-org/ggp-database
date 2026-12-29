@@ -1,0 +1,127 @@
+package org.ggp.database;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.javalin.Javalin;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+class DatabaseServerTest {
+    private static DatabaseServer server;
+    private static String baseUrl;
+    private static HttpClient client;
+
+    @BeforeAll
+    static void startServer() {
+        DatabaseConfig cfg = new DatabaseConfig(
+            0, "test-project", "test-bucket", "", List.of(),
+            "https://tiltyard.ggp.org", "https://matches.ggp.org"
+        );
+        server = new DatabaseServer(cfg, null, null);
+        Javalin app = server.start(0);
+        baseUrl = "http://127.0.0.1:" + app.port();
+        client = HttpClient.newHttpClient();
+    }
+
+    @AfterAll
+    static void stopServer() {
+        if (server != null) server.stop();
+    }
+
+    @Test
+    void servesHealthAndRemovesUnauthenticatedLegacyAliases() throws Exception {
+        HttpResponse<String> health = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/health")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, health.statusCode());
+
+        for (String removed : List.of("/push_subscribe", "/update_stats", "/update_ongoing", "/ingest_match")) {
+            HttpResponse<String> resp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + removed)).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(404, resp.statusCode(), "Legacy alias should be removed: " + removed);
+        }
+    }
+
+    @Test
+    void rejectsUnauthenticatedPubSubPush() throws Exception {
+        HttpResponse<String> resp = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/internal/pubsub/matches"))
+                .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                .build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(403, resp.statusCode());
+    }
+
+    @Test
+    void servesEmptyQueryAndReportSafely() throws Exception {
+        HttpResponse<String> query = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/query/filter,recent,all")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, query.statusCode());
+        assertTrue(query.body().contains("queryMatches"));
+        assertEquals("86400", query.headers().firstValue("Access-Control-Max-Age").orElse(""));
+
+        HttpResponse<String> report = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/reports/host/tiltyard")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, report.statusCode());
+        assertTrue(report.body().contains("90bd08a7df7b8113a45f1e537c1853c3974006b2"));
+
+        HttpResponse<String> allReport = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/reports/host/all")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, allReport.statusCode());
+        assertTrue(allReport.body().contains("\"host\":\"all\""));
+
+        HttpResponse<String> unsignedReport = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/reports/host/unsigned")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, unsignedReport.statusCode());
+        assertTrue(unsignedReport.body().contains("\"host\":\"unsigned\""));
+    }
+
+    @Test
+    void searchesMatchesSafelyAndEnforcesMinQueryLength() throws Exception {
+        HttpResponse<String> resp = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/api/search/matches?q=ticTacToe")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, resp.statusCode());
+        assertEquals("*", resp.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+        assertTrue(resp.body().contains("\"query\":\"ticTacToe\""));
+        assertTrue(resp.body().contains("\"matches\":[]"));
+
+        HttpResponse<String> tooShort = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/api/search/matches?q=a")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, tooShort.statusCode());
+        assertTrue(tooShort.body().contains("\"matches\":[]"));
+    }
+
+    @Test
+    void candidateGameUrlsIncludeHttpsAndHttp() {
+        List<String> urls = MatchQueryService.buildCandidateGameUrls("ticTacToe");
+        assertTrue(urls.contains("https://games.ggp.org/base/games/ticTacToe/v0/"));
+        assertTrue(urls.contains("https://games.ggp.org/base/games/ticTacToe/v1/"));
+        assertTrue(urls.contains("http://games.ggp.org/base/games/ticTacToe/v0/"));
+        assertTrue(urls.contains("http://games.ggp.org/base/games/ticTacToe/v1/"));
+        assertTrue(urls.contains("https://games.ggp.org/dresden/games/ticTacToe/v0/"));
+        assertTrue(urls.contains("http://games.ggp.org/dresden/games/ticTacToe/v0/"));
+    }
+}
