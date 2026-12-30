@@ -88,6 +88,9 @@ class DatabaseServerTest {
         );
         assertEquals(200, report.statusCode());
         assertTrue(report.body().contains("90bd08a7df7b8113a45f1e537c1853c3974006b2"));
+        String reportCache = report.headers().firstValue("Cache-Control").orElse("");
+        assertTrue(reportCache.contains("max-age=60"), "Expected max-age=60 in Cache-Control: " + reportCache);
+        assertTrue(reportCache.contains("stale-while-revalidate=120"), "Expected stale-while-revalidate=120 in Cache-Control: " + reportCache);
 
         HttpResponse<String> allReport = client.send(
             HttpRequest.newBuilder(URI.create(baseUrl + "/reports/host/all")).GET().build(),

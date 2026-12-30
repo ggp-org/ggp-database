@@ -125,7 +125,7 @@ public final class DatabaseServer {
                 ctx.status(404).result("{\"error\":\"Statistics not found\"}");
                 return;
             }
-            ctx.header("Cache-Control", "public, max-age=300, s-maxage=300, stale-while-revalidate=600");
+            ctx.header("Cache-Control", "public, max-age=120, s-maxage=120, stale-while-revalidate=300");
             ctx.result(json.get());
         });
 
@@ -144,7 +144,7 @@ public final class DatabaseServer {
         javalin.get("/reports/host/{host}", ctx -> {
             if (!beginPublicApi(ctx)) return;
             ObjectNode report = reportService.buildHostReport(ctx.pathParam("host"));
-            ctx.header("Cache-Control", "public, max-age=300, s-maxage=300, stale-while-revalidate=600");
+            ctx.header("Cache-Control", "public, max-age=60, s-maxage=60, stale-while-revalidate=120");
             ctx.result(report.toString());
         });
 
