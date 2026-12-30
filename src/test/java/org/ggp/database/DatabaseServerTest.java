@@ -231,4 +231,60 @@ class DatabaseServerTest {
             () -> CondensedMatchCodec.fromFullMatchJson(key, "https://matches.ggp.org/matches/signed123/", a1.toString())
         );
     }
+
+    @Test
+    void tracksPerPlayerErrorCountsInCondensedMatch() throws Exception {
+        var key = com.google.cloud.datastore.Key.newBuilder(
+            "test-project",
+            CondensedMatchCodec.KIND,
+            "https://matches.ggp.org/matches/errcounts1/"
+        ).build();
+        String json = """
+            {
+              "matchId": "tiltyard.madBishops.err",
+              "startTime": 1700000000000,
+              "startClock": 30,
+              "playClock": 15,
+              "gameMetaURL": "https://games.ggp.org/base/games/madBishops/v0/",
+              "playerNamesFromHost": ["Webplayer-3", "Webplayer-1"],
+              "moves": [["a", "noop"], ["b", "noop"], ["noop", "c"], ["d", "noop"]],
+              "errors": [
+                ["TO", ""],
+                ["IL (move 1 2)", ""],
+                ["", "CE HTTP 500"],
+                ["IL (move 3 4)", ""]
+              ],
+              "isCompleted": true
+            }
+            """;
+        var entity = CondensedMatchCodec.fromFullMatchJson(key, "https://matches.ggp.org/matches/errcounts1/", json);
+        var node = CondensedMatchCodec.toJson(entity);
+        assertEquals(true, node.get("hasErrors").asBoolean());
+        assertEquals(true, node.get("hasErrorsForPlayer").get(0).asBoolean());
+        assertEquals(true, node.get("hasErrorsForPlayer").get(1).asBoolean());
+        assertEquals(1, node.get("timeoutCountsForPlayer").get(0).asInt());
+        assertEquals(0, node.get("timeoutCountsForPlayer").get(1).asInt());
+        assertEquals(2, node.get("illegalCountsForPlayer").get(0).asInt());
+        assertEquals(0, node.get("illegalCountsForPlayer").get(1).asInt());
+        assertEquals(0, node.get("commErrorCountsForPlayer").get(0).asInt());
+        assertEquals(1, node.get("commErrorCountsForPlayer").get(1).asInt());
+
+        String cleanJson = """
+            {
+              "matchId": "tiltyard.ticTacToe.clean",
+              "startTime": 1700000000000,
+              "startClock": 30,
+              "playClock": 15,
+              "gameMetaURL": "https://games.ggp.org/base/games/ticTacToe/v0/",
+              "playerNamesFromHost": ["Webplayer-1", "Webplayer-2"],
+              "moves": [["a", "noop"]],
+              "errors": [["", ""]],
+              "isCompleted": true
+            }
+            """;
+        var cleanEntity = CondensedMatchCodec.fromFullMatchJson(key, "https://matches.ggp.org/matches/clean1/", cleanJson);
+        var cleanNode = CondensedMatchCodec.toJson(cleanEntity);
+        assertEquals(false, cleanNode.get("hasErrors").asBoolean());
+        assertTrue(!cleanNode.has("timeoutCountsForPlayer"));
+    }
 }

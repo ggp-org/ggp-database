@@ -69,6 +69,9 @@ public final class CondensedMatchCodec {
         copyBoolList(node, entity, "isPlayerHuman");
         copyBoolList(node, entity, "allErrorsForPlayer");
         copyBoolList(node, entity, "hasErrorsForPlayer");
+        copyLongList(node, entity, "timeoutCountsForPlayer");
+        copyLongList(node, entity, "illegalCountsForPlayer");
+        copyLongList(node, entity, "commErrorCountsForPlayer");
         copyLongList(node, entity, "goalValues");
         return node;
     }
@@ -113,6 +116,9 @@ public final class CondensedMatchCodec {
         boolean allErrorsForSomePlayer = false;
         List<Boolean> allErrorsForPlayer = new ArrayList<>();
         List<Boolean> hasErrorsForPlayer = new ArrayList<>();
+        long[] timeoutCountsForPlayer = new long[matchRoles];
+        long[] illegalCountsForPlayer = new long[matchRoles];
+        long[] commErrorCountsForPlayer = new long[matchRoles];
         for (int i = 0; i < matchRoles; i++) {
             allErrorsForPlayer.add(true);
             hasErrorsForPlayer.add(false);
@@ -125,12 +131,24 @@ public final class CondensedMatchCodec {
                 JSONArray row = errors.getJSONArray(i);
                 for (int j = 0; j < Math.min(row.length(), matchRoles); j++) {
                     anyErrorCandidate = true;
-                    if (row.getString(j).isEmpty()) {
+                    String raw = row.optString(j, "");
+                    String trimmed = raw == null ? "" : raw.trim();
+                    if (trimmed.isEmpty()) {
                         allErrors = false;
                         allErrorsForPlayer.set(j, false);
                     } else {
                         hasErrors = true;
                         hasErrorsForPlayer.set(j, true);
+                        String upper = trimmed.toUpperCase(java.util.Locale.ROOT);
+                        if (upper.equals("TO") || upper.startsWith("TO ")
+                            || upper.equals("TIMEOUT") || upper.startsWith("TIMEOUT ")) {
+                            timeoutCountsForPlayer[j]++;
+                        } else if (upper.equals("IL") || upper.startsWith("IL ")
+                            || upper.equals("ILLEGAL") || upper.startsWith("ILLEGAL ")) {
+                            illegalCountsForPlayer[j]++;
+                        } else if (upper.equals("CE") || upper.startsWith("CE ")) {
+                            commErrorCountsForPlayer[j]++;
+                        }
                     }
                 }
             }
@@ -192,6 +210,11 @@ public final class CondensedMatchCodec {
         }
         b.set("allErrorsForPlayer", toUnindexedBoolList(allErrorsForPlayer));
         b.set("hasErrorsForPlayer", toUnindexedBoolList(hasErrorsForPlayer));
+        if (hasErrors) {
+            b.set("timeoutCountsForPlayer", toUnindexedLongList(timeoutCountsForPlayer));
+            b.set("illegalCountsForPlayer", toUnindexedLongList(illegalCountsForPlayer));
+            b.set("commErrorCountsForPlayer", toUnindexedLongList(commErrorCountsForPlayer));
+        }
         return b.build();
     }
 
@@ -199,6 +222,14 @@ public final class CondensedMatchCodec {
         List<Value<?>> values = new ArrayList<>(list.size());
         for (Boolean v : list) {
             values.add(BooleanValue.newBuilder(v).setExcludeFromIndexes(true).build());
+        }
+        return ListValue.of(values);
+    }
+
+    private static ListValue toUnindexedLongList(long[] list) {
+        List<Value<?>> values = new ArrayList<>(list.length);
+        for (long v : list) {
+            values.add(LongValue.newBuilder(v).setExcludeFromIndexes(true).build());
         }
         return ListValue.of(values);
     }
