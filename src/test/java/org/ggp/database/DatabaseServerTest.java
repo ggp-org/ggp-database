@@ -291,4 +291,110 @@ class DatabaseServerTest {
         assertEquals(false, cleanNode.get("hasErrors").asBoolean());
         assertTrue(!cleanNode.has("timeoutCountsForPlayer"));
     }
+
+    @Test
+    void buildsHourlyBucketsAndAppliesTwoHourAbandonedRule() {
+        long oneHour = 3_600_000L;
+        long currentHourStart = 1_767_000_000_000L - (1_767_000_000_000L % oneHour);
+        long now = currentHourStart + 45L * 60_000L; // 45m into current hour
+        long windowStart = currentHourStart - 167L * oneHour;
+
+        // 1. Completed match in bucket 100
+        var completed = com.google.cloud.datastore.Entity.newBuilder(
+            com.google.cloud.datastore.Key.newBuilder("test-project", CondensedMatchCodec.KIND, "m1").build()
+        )
+            .set("startTime", windowStart + 100L * oneHour + 10L * 60_000L)
+            .set("matchLength", 60_000L)
+            .set("isCompleted", true)
+            .set("isAborted", false)
+            .set("gameMetaURL", "https://games.ggp.org/base/games/ticTacToe/v0/")
+            .build();
+
+        // 2. Aborted match in same bucket 100
+        var aborted = com.google.cloud.datastore.Entity.newBuilder(
+            com.google.cloud.datastore.Key.newBuilder("test-project", CondensedMatchCodec.KIND, "m2").build()
+        )
+            .set("startTime", windowStart + 100L * oneHour + 20L * 60_000L)
+            .set("matchLength", 30_000L)
+            .set("isCompleted", false)
+            .set("isAborted", true)
+            .set("gameMetaURL", "https://games.ggp.org/base/games/hex/v0/")
+            .build();
+
+        // 3. Unfinished match idle for 3 hours (between 2h and 6h) -> MUST be abandoned
+        var abandoned = com.google.cloud.datastore.Entity.newBuilder(
+            com.google.cloud.datastore.Key.newBuilder("test-project", CondensedMatchCodec.KIND, "m3").build()
+        )
+            .set("startTime", now - 3L * oneHour)
+            .set("matchLength", 0L)
+            .set("isCompleted", false)
+            .set("isAborted", false)
+            .set("gameMetaURL", "https://games.ggp.org/base/games/connectFour/v0/")
+            .build();
+
+        // 4. Unfinished match started 4h ago, but matchLength=3.5h -> last activity 30m ago -> MUST be inProgress
+        var longRunning = com.google.cloud.datastore.Entity.newBuilder(
+            com.google.cloud.datastore.Key.newBuilder("test-project", CondensedMatchCodec.KIND, "m4").build()
+        )
+            .set("startTime", now - 4L * oneHour)
+            .set("matchLength", 210L * 60_000L)
+            .set("isCompleted", false)
+            .set("isAborted", false)
+            .set("gameMetaURL", "https://games.ggp.org/base/games/checkers/v0/")
+            .build();
+
+        // 5. Unfinished match started 45m ago in current hour (bucket 167) -> MUST be inProgress
+        var active = com.google.cloud.datastore.Entity.newBuilder(
+            com.google.cloud.datastore.Key.newBuilder("test-project", CondensedMatchCodec.KIND, "m5").build()
+        )
+            .set("startTime", currentHourStart)
+            .set("matchLength", 0L)
+            .set("isCompleted", false)
+            .set("isAborted", false)
+            .set("gameMetaURL", "https://games.ggp.org/base/games/breakthrough/v0/")
+            .build();
+
+        var report = ReportService.buildHostReportFromEntities(
+            "tiltyard",
+            CondensedMatchCodec.TILTYARD_HOST_HASH,
+            now,
+            List.of(completed, aborted, abandoned, longRunning, active)
+        );
+
+        assertEquals(5, report.get("totalMatches").asInt());
+        assertEquals(1, report.get("completedMatches").asInt());
+        assertEquals(2, report.get("inProgressMatches").asInt());
+        assertEquals(1, report.get("abandonedMatches").asInt());
+        assertEquals(1, report.get("abortedMatches").asInt());
+
+        var buckets = report.get("hourlyBuckets");
+        assertEquals(168, buckets.size());
+        assertEquals(windowStart, buckets.get(0).get("hourStartMs").asLong());
+        assertEquals(currentHourStart, buckets.get(167).get("hourStartMs").asLong());
+
+        assertEquals(1, buckets.get(100).get("completed").asInt());
+        assertEquals(1, buckets.get(100).get("aborted").asInt());
+        assertEquals(0, buckets.get(100).get("inProgress").asInt());
+        assertEquals(0, buckets.get(100).get("abandoned").asInt());
+        assertEquals(1, buckets.get(167).get("inProgress").asInt());
+
+        int sumCompleted = 0;
+        int sumInProgress = 0;
+        int sumAbandoned = 0;
+        int sumAborted = 0;
+        for (var b : buckets) {
+            sumCompleted += b.get("completed").asInt();
+            sumInProgress += b.get("inProgress").asInt();
+            sumAbandoned += b.get("abandoned").asInt();
+            sumAborted += b.get("aborted").asInt();
+        }
+        assertEquals(report.get("completedMatches").asInt(), sumCompleted);
+        assertEquals(report.get("inProgressMatches").asInt(), sumInProgress);
+        assertEquals(report.get("abandonedMatches").asInt(), sumAbandoned);
+        assertEquals(report.get("abortedMatches").asInt(), sumAborted);
+        assertEquals(
+            report.get("totalMatches").asInt(),
+            sumCompleted + sumInProgress + sumAbandoned + sumAborted
+        );
+    }
 }
