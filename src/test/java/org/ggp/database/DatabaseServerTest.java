@@ -91,6 +91,15 @@ class DatabaseServerTest {
         String reportCache = report.headers().firstValue("Cache-Control").orElse("");
         assertTrue(reportCache.contains("max-age=60"), "Expected max-age=60 in Cache-Control: " + reportCache);
         assertTrue(reportCache.contains("stale-while-revalidate=120"), "Expected stale-while-revalidate=120 in Cache-Control: " + reportCache);
+        assertEquals("noindex, nofollow", report.headers().firstValue("X-Robots-Tag").orElse(""));
+
+        HttpResponse<String> robots = client.send(
+            HttpRequest.newBuilder(URI.create(baseUrl + "/robots.txt")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, robots.statusCode());
+        assertTrue(robots.body().contains("Disallow: /"));
+        assertEquals("noindex, nofollow", robots.headers().firstValue("X-Robots-Tag").orElse(""));
 
         HttpResponse<String> allReport = client.send(
             HttpRequest.newBuilder(URI.create(baseUrl + "/reports/host/all")).GET().build(),

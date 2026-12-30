@@ -79,8 +79,16 @@ public final class DatabaseServer {
 
         javalin.get("/health", ctx -> {
             applyHeaders(ctx, SecurityHeaders.apiDefaults());
+            ctx.header("X-Robots-Tag", "noindex, nofollow");
             ctx.contentType("application/json; charset=utf-8");
             ctx.result("{\"status\":\"ok\",\"service\":\"ggp-database\"}");
+        });
+
+        javalin.get("/robots.txt", ctx -> {
+            applyHeaders(ctx, SecurityHeaders.apiDefaults());
+            ctx.header("X-Robots-Tag", "noindex, nofollow");
+            ctx.contentType("text/plain; charset=utf-8");
+            ctx.result("User-agent: *\nDisallow: /\n");
         });
 
         // Public read-only query, stats, logs, and web report endpoints
@@ -167,6 +175,7 @@ public final class DatabaseServer {
 
     private void streamSse(Context ctx, String topic) {
         applyHeaders(ctx, SecurityHeaders.publicCorsHeaders());
+        ctx.header("X-Robots-Tag", "noindex, nofollow");
         if (!checkRateLimit(ctx)) return;
 
         Long lastEventId = null;
@@ -318,6 +327,7 @@ public final class DatabaseServer {
     private boolean beginPublicApi(Context ctx) {
         applyHeaders(ctx, SecurityHeaders.publicCorsHeaders());
         applyHeaders(ctx, SecurityHeaders.apiDefaults());
+        ctx.header("X-Robots-Tag", "noindex, nofollow");
         ctx.contentType("application/json; charset=utf-8");
         return checkRateLimit(ctx);
     }
