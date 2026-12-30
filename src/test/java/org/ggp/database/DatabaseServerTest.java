@@ -144,6 +144,10 @@ class DatabaseServerTest {
             "abc123",
             DatabaseServer.extractMatchKeyFromUrl("http://matches.ggp.org/matches/abc123")
         );
+        assertEquals(
+            "legacybox456",
+            DatabaseServer.extractMatchKeyFromUrl("http://matchbox.ggp.org/matches/legacybox456/")
+        );
         assertEquals("", DatabaseServer.extractMatchKeyFromUrl("https://matches.ggp.org/health"));
         assertEquals("", DatabaseServer.extractMatchKeyFromUrl(""));
     }
