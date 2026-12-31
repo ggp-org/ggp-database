@@ -37,8 +37,30 @@ public final class MatchQueryService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Pattern SAFE_GAME_KEY = Pattern.compile("^[A-Za-z0-9_.-]{2,64}$");
     private static final long SIX_HOURS_MS = 21_600_000L;
+    private static final long BULK_CACHE_TTL_MS = 60_000L;
+    private static final int BULK_CACHE_MAX_ENTRIES = 64;
+    private static final long SEARCH_CACHE_TTL_MS = 30_000L;
+    private static final int SEARCH_CACHE_MAX_ENTRIES = 256;
+
+    private record CacheEntry(ObjectNode value, long expiresAtMs) {}
 
     private final Datastore datastore;
+    private final Map<String, CacheEntry> bulkCache = java.util.Collections.synchronizedMap(
+        new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, CacheEntry> eldest) {
+                return size() > BULK_CACHE_MAX_ENTRIES;
+            }
+        }
+    );
+    private final Map<String, CacheEntry> searchCache = java.util.Collections.synchronizedMap(
+        new LinkedHashMap<>(32, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, CacheEntry> eldest) {
+                return size() > SEARCH_CACHE_MAX_ENTRIES;
+            }
+        }
+    );
 
     public MatchQueryService(Datastore datastore) {
         this.datastore = datastore;
@@ -52,12 +74,48 @@ public final class MatchQueryService {
             return Optional.ofNullable(runLogQuery(rpc));
         }
         if (rpc.equals("export1000") || rpc.startsWith("export1000,")) {
-            return Optional.ofNullable(runExportQuery());
+            return Optional.ofNullable(getCachedOrLoad(bulkCache, "export1000", BULK_CACHE_TTL_MS, this::runExportQuery));
         }
         if (rpc.startsWith("filter")) {
+            if (datastore != null && isCacheableRecent1000(rpc)) {
+                return Optional.ofNullable(getCachedOrLoad(bulkCache, rpc, BULK_CACHE_TTL_MS, () -> runMatchFilterQuery(rpc)));
+            }
             return Optional.ofNullable(runMatchFilterQuery(rpc));
         }
         return Optional.empty();
+    }
+
+    private static boolean isCacheableRecent1000(String rpc) {
+        if (!rpc.contains(",recent1000,")) {
+            return false;
+        }
+        String[] parts = rpc.split(",", -1);
+        if (parts.length < 3) {
+            return false;
+        }
+        String verb = parts[0];
+        if ("filter".equals(verb) || "filterActive".equals(verb) || "filterActiveSet".equals(verb)) {
+            return parts.length < 4 || parts[3].isBlank();
+        }
+        return parts.length < 5 || parts[4].isBlank();
+    }
+
+    private static ObjectNode getCachedOrLoad(
+        Map<String, CacheEntry> cache,
+        String key,
+        long ttlMs,
+        java.util.function.Supplier<ObjectNode> loader
+    ) {
+        long now = System.currentTimeMillis();
+        CacheEntry hit = cache.get(key);
+        if (hit != null && hit.expiresAtMs() > now) {
+            return hit.value().deepCopy();
+        }
+        ObjectNode loaded = loader.get();
+        if (loaded != null) {
+            cache.put(key, new CacheEntry(loaded.deepCopy(), now + ttlMs));
+        }
+        return loaded;
     }
 
     private ObjectNode runMatchFilterQuery(String rpc) {
@@ -250,13 +308,20 @@ public final class MatchQueryService {
     public ObjectNode searchMatches(String rawQuery, int requestedLimit) {
         String q = rawQuery == null ? "" : rawQuery.trim();
         int limit = Math.max(1, Math.min(20, requestedLimit));
+        if (q.length() < 2 || datastore == null) {
+            ObjectNode response = MAPPER.createObjectNode();
+            response.put("query", q);
+            response.putArray("matches");
+            return response;
+        }
+        String cacheKey = q + "|" + limit;
+        return getCachedOrLoad(searchCache, cacheKey, SEARCH_CACHE_TTL_MS, () -> computeSearchMatches(q, limit));
+    }
 
+    private ObjectNode computeSearchMatches(String q, int limit) {
         ObjectNode response = MAPPER.createObjectNode();
         response.put("query", q);
         ArrayNode matches = response.putArray("matches");
-        if (q.length() < 2 || datastore == null) {
-            return response;
-        }
 
         Map<String, Entity> found = new LinkedHashMap<>();
         int scanLimit = Math.min(40, limit * 3);

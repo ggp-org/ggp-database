@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.ggp.cloud.datastore.DatastoreClients;
+import org.ggp.cloud.http.MatchUrls;
 import org.ggp.cloud.http.SsrfSafeHttpClient;
 import org.ggp.cloud.security.OidcTokenVerifier;
 import org.ggp.cloud.security.RateLimiter;
@@ -47,6 +48,7 @@ public final class DatabaseServer {
     private final ReportService reportService;
     private final SseBroadcaster sseBroadcaster;
     private final RateLimiter rateLimiter;
+    private final RateLimiter bulkRateLimiter;
     private final SsrfSafeHttpClient httpClient;
     private final OidcTokenVerifier oidcVerifier;
     private final Javalin app;
@@ -58,7 +60,8 @@ public final class DatabaseServer {
         this.storedJsonService = new StoredJsonService(datastore, storage, config.storedJsonBucket());
         this.reportService = new ReportService(datastore);
         this.sseBroadcaster = new SseBroadcaster();
-        this.rateLimiter = new RateLimiter(120, Duration.ofMinutes(1));
+        this.rateLimiter = new RateLimiter(config.rateLimitPerMinute(), Duration.ofMinutes(1));
+        this.bulkRateLimiter = new RateLimiter(config.bulkRateLimitPerMinute(), Duration.ofMinutes(1));
         this.httpClient = new SsrfSafeHttpClient();
         this.oidcVerifier = config.oidcAudience().isBlank()
             ? null
@@ -73,7 +76,7 @@ public final class DatabaseServer {
         });
 
         javalin.options("/*", ctx -> {
-            applyHeaders(ctx, SecurityHeaders.publicCorsHeaders());
+            applyHeaders(ctx, SecurityHeaders.publicReadOnlyCorsHeaders());
             ctx.status(204);
         });
 
@@ -93,8 +96,9 @@ public final class DatabaseServer {
 
         // Public read-only query, stats, logs, and web report endpoints
         javalin.get("/query/*", ctx -> {
-            if (!beginPublicApi(ctx)) return;
             String rpc = ctx.path().substring("/query/".length());
+            boolean isBulk = isBulkQueryRpc(rpc);
+            if (!beginPublicApi(ctx, isBulk)) return;
             Optional<ObjectNode> result = queryService.execute(rpc);
             if (result.isEmpty()) {
                 ctx.status(404).result("{\"error\":\"Query not found\"}");
@@ -109,7 +113,7 @@ public final class DatabaseServer {
         });
 
         javalin.get("/api/search/matches", ctx -> {
-            if (!beginPublicApi(ctx)) return;
+            if (!beginPublicApi(ctx, true)) return;
             String q = ctx.queryParam("q");
             if (q == null) q = "";
             int limit = 12;
@@ -126,7 +130,7 @@ public final class DatabaseServer {
         });
 
         javalin.get("/statistics/*", ctx -> {
-            if (!beginPublicApi(ctx)) return;
+            if (!beginPublicApi(ctx, false)) return;
             String statsPath = ctx.path().substring("/statistics/".length());
             Optional<String> json = storedJsonService.getStatsJson(statsPath);
             if (json.isEmpty()) {
@@ -138,7 +142,7 @@ public final class DatabaseServer {
         });
 
         javalin.get("/logs/*", ctx -> {
-            if (!beginPublicApi(ctx)) return;
+            if (!beginPublicApi(ctx, false)) return;
             String logPath = ctx.path().substring("/logs/".length());
             Optional<String> json = storedJsonService.getMatchLogJson(logPath);
             if (json.isEmpty()) {
@@ -150,7 +154,7 @@ public final class DatabaseServer {
         });
 
         javalin.get("/reports/host/{host}", ctx -> {
-            if (!beginPublicApi(ctx)) return;
+            if (!beginPublicApi(ctx, true)) return;
             ObjectNode report = reportService.buildHostReport(ctx.pathParam("host"));
             ctx.header("Cache-Control", "public, max-age=60, s-maxage=60, stale-while-revalidate=120");
             ctx.result(report.toString());
@@ -209,9 +213,9 @@ public final class DatabaseServer {
     }
 
     private void streamSse(Context ctx, String topic) {
-        applyHeaders(ctx, SecurityHeaders.publicCorsHeaders());
+        applyHeaders(ctx, SecurityHeaders.publicReadOnlyCorsHeaders());
         ctx.header("X-Robots-Tag", "noindex, nofollow");
-        if (!checkRateLimit(ctx)) return;
+        if (!checkRateLimit(ctx, false)) return;
 
         Long lastEventId = null;
         String rawLast = ctx.header("Last-Event-ID");
@@ -264,13 +268,13 @@ public final class DatabaseServer {
             }
 
             String matchUrl = event.path("matchURL").asText("");
-            if (matchUrl.isBlank() || !isAllowedMatchUrl(matchUrl)) {
+            if (matchUrl.isBlank() || !MatchUrls.isAllowedMatchUrl(matchUrl)) {
                 LOG.warn("Rejected disallowed matchURL from Pub/Sub: {}", matchUrl);
                 ctx.status(204);
                 return;
             }
 
-            String matchKey = extractMatchKeyFromUrl(matchUrl);
+            String matchKey = MatchUrls.extractMatchKey(matchUrl);
             if (matchKey.isEmpty()) {
                 LOG.warn("Rejected matchURL without match key from Pub/Sub: {}", matchUrl);
                 ctx.status(204);
@@ -347,40 +351,15 @@ public final class DatabaseServer {
         return canonicalHttpsUrl;
     }
 
-    private boolean isAllowedMatchUrl(String rawUrl) {
-        try {
-            URI uri = URI.create(rawUrl);
-            String host = uri.getHost();
-            return host != null
-                && (host.equalsIgnoreCase("matches.ggp.org") || host.equalsIgnoreCase("matchbox.ggp.org"))
-                && uri.getPath() != null
-                && uri.getPath().startsWith("/matches/");
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
+    static String extractMatchKeyFromUrl(String rawUrl) {
+        return MatchUrls.extractMatchKey(rawUrl);
     }
 
-    static String extractMatchKeyFromUrl(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
-            return "";
+    static boolean isBulkQueryRpc(String rpc) {
+        if (rpc == null) {
+            return false;
         }
-        try {
-            String path = URI.create(rawUrl.trim()).getPath();
-            if (path == null) {
-                return "";
-            }
-            String prefix = "/matches/";
-            int idx = path.indexOf(prefix);
-            if (idx < 0) {
-                return "";
-            }
-            String rest = path.substring(idx + prefix.length());
-            int slash = rest.indexOf('/');
-            String key = slash >= 0 ? rest.substring(0, slash) : rest;
-            return key.trim();
-        } catch (IllegalArgumentException e) {
-            return "";
-        }
+        return rpc.equals("export1000") || rpc.startsWith("export1000,") || rpc.contains(",recent1000,");
     }
 
     private boolean requireOidc(Context ctx) {
@@ -397,17 +376,17 @@ public final class DatabaseServer {
         return true;
     }
 
-    private boolean beginPublicApi(Context ctx) {
-        applyHeaders(ctx, SecurityHeaders.publicCorsHeaders());
+    private boolean beginPublicApi(Context ctx, boolean isBulk) {
+        applyHeaders(ctx, SecurityHeaders.publicReadOnlyCorsHeaders());
         applyHeaders(ctx, SecurityHeaders.apiDefaults());
         ctx.header("X-Robots-Tag", "noindex, nofollow");
         ctx.contentType("application/json; charset=utf-8");
-        return checkRateLimit(ctx);
+        return checkRateLimit(ctx, isBulk);
     }
 
-    private boolean checkRateLimit(Context ctx) {
-        String clientIp = RateLimiter.extractClientIp(ctx.header("X-Forwarded-For"), ctx.ip(), 1);
-        RateLimiter.Decision decision = rateLimiter.check(clientIp);
+    private boolean checkRateLimit(Context ctx, boolean isBulk) {
+        String clientIp = RateLimiter.extractClientIp(ctx.header("X-Forwarded-For"), ctx.ip(), config.trustedProxyHops());
+        RateLimiter.Decision decision = (isBulk ? bulkRateLimiter : rateLimiter).check(clientIp);
         if (!decision.allowed()) {
             ctx.header("Retry-After", String.valueOf(decision.retryAfterSeconds()));
             ctx.status(429).contentType("application/json; charset=utf-8")
@@ -431,14 +410,8 @@ public final class DatabaseServer {
 
     public static void main(String[] args) {
         DatabaseConfig config = DatabaseConfig.fromEnv();
-        Datastore datastore = null;
-        Storage storage = null;
-        try {
-            datastore = DatastoreClients.createDefault();
-            storage = StorageOptions.getDefaultInstance().getService();
-        } catch (Exception e) {
-            LOG.warn("Starting without full GCP client bindings: {}", e.getMessage());
-        }
+        Datastore datastore = DatastoreClients.createDefault();
+        Storage storage = StorageOptions.getDefaultInstance().getService();
         DatabaseServer server = new DatabaseServer(config, datastore, storage);
         LOG.info("Starting ggp-database on port {} (project={}, bucket={})",
             config.port(), config.projectId(), config.storedJsonBucket());

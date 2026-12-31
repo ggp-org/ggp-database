@@ -164,27 +164,32 @@ public final class CondensedMatchCodec {
         }
 
         Entity.Builder b = Entity.newBuilder(key)
-            .set("matchURL", matchUrl)
+            .set("matchURL", StringValue.newBuilder(matchUrl).setExcludeFromIndexes(true).build())
             .set("matchId", full.getString("matchId"))
             .set("startTime", full.getLong("startTime"))
             .set("randomToken", StringValue.newBuilder(full.optString("randomToken", "")).setExcludeFromIndexes(true).build())
-            .set("startClock", full.getInt("startClock"))
-            .set("playClock", full.getInt("playClock"))
-            .set("moveCount", moveCount)
-            .set("matchLength", matchLength)
-            .set("matchRoles", matchRoles)
-            .set("hasErrors", hasErrors)
-            .set("allErrors", allErrors)
-            .set("allErrorsForSomePlayer", allErrorsForSomePlayer)
+            .set("startClock", LongValue.newBuilder(full.getInt("startClock")).setExcludeFromIndexes(true).build())
+            .set("playClock", LongValue.newBuilder(full.getInt("playClock")).setExcludeFromIndexes(true).build())
+            .set("moveCount", LongValue.newBuilder(moveCount).setExcludeFromIndexes(true).build())
+            .set("matchLength", LongValue.newBuilder(matchLength).setExcludeFromIndexes(true).build())
+            .set("matchRoles", LongValue.newBuilder(matchRoles).setExcludeFromIndexes(true).build())
+            .set("hasErrors", BooleanValue.newBuilder(hasErrors).setExcludeFromIndexes(true).build())
+            .set("allErrors", BooleanValue.newBuilder(allErrors).setExcludeFromIndexes(true).build())
+            .set("allErrorsForSomePlayer", BooleanValue.newBuilder(allErrorsForSomePlayer).setExcludeFromIndexes(true).build())
             .set("isCompleted", full.optBoolean("isCompleted", false))
             .set("isAborted", full.optBoolean("isAborted", false))
             .set("gameMetaURL", full.getString("gameMetaURL"))
-            .set("lastUpdated", Timestamp.ofTimeSecondsAndNanos(Instant.now().getEpochSecond(), 0));
+            .set("lastUpdated", com.google.cloud.datastore.TimestampValue.newBuilder(
+                Timestamp.ofTimeSecondsAndNanos(Instant.now().getEpochSecond(), 0)).setExcludeFromIndexes(true).build());
 
         if (hashedHostPk != null) b.set("hashedMatchHostPK", hashedHostPk);
         if (full.has("tournamentNameFromHost")) b.set("tournamentNameFromHost", full.getString("tournamentNameFromHost"));
-        if (full.has("scrambled")) b.set("scrambled", full.getBoolean("scrambled"));
-        if (full.has("weight")) b.set("weight", full.getDouble("weight"));
+        if (full.has("scrambled")) {
+            b.set("scrambled", BooleanValue.newBuilder(full.getBoolean("scrambled")).setExcludeFromIndexes(true).build());
+        }
+        if (full.has("weight")) {
+            b.set("weight", com.google.cloud.datastore.DoubleValue.newBuilder(full.getDouble("weight")).setExcludeFromIndexes(true).build());
+        }
 
         if (full.has("playerNamesFromHost")) {
             JSONArray arr = full.getJSONArray("playerNamesFromHost");
