@@ -35,6 +35,13 @@ public final class ReportService {
         "cs227b", "52bd081857f677a2432837fcf2f7d73a4e6b30d7"
     );
 
+    private static final long REPORT_CACHE_TTL_MS = 60_000L;
+    private static final int MAX_REPORT_ENTITIES = 5_000;
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedReport> reportCache =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    private record CachedReport(ObjectNode report, long expiresAtMs) {}
+
     private final Datastore datastore;
 
     public ReportService(Datastore datastore) {
@@ -45,6 +52,11 @@ public final class ReportService {
         String normalized = hostOrHash == null ? "" : hostOrHash.trim().toLowerCase(Locale.ROOT);
         String hash = KNOWN_HOSTS.getOrDefault(normalized, hostOrHash == null ? "" : hostOrHash.trim());
         long now = System.currentTimeMillis();
+        CachedReport cached = reportCache.get(hash);
+        if (cached != null && now < cached.expiresAtMs()) {
+            return cached.report();
+        }
+
         long currentHourStartMs = (now / ONE_HOUR_MS) * ONE_HOUR_MS;
         long windowStartMs = currentHourStartMs - (WINDOW_HOURS - 1L) * ONE_HOUR_MS;
 
@@ -69,9 +81,15 @@ public final class ReportService {
         Query<Entity> query = Query.newEntityQueryBuilder()
             .setKind(CondensedMatchCodec.KIND)
             .setFilter(filter)
+            .setLimit(MAX_REPORT_ENTITIES)
             .build();
         QueryResults<Entity> results = datastore.run(query);
-        return buildHostReportFromEntities(hostOrHash, hash, now, () -> results);
+        ObjectNode report = buildHostReportFromEntities(hostOrHash, hash, now, () -> results);
+        if (reportCache.size() > 256) {
+            reportCache.entrySet().removeIf(e -> now >= e.getValue().expiresAtMs());
+        }
+        reportCache.put(hash, new CachedReport(report, now + REPORT_CACHE_TTL_MS));
+        return report;
     }
 
     static ObjectNode buildHostReportFromEntities(

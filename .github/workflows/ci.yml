@@ -30,6 +30,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ggp-org/ggp-base
+          ref: 44db132b5f1aa8467b1b990914e2e3c64ecbd87b
           path: ggp-base
           fetch-depth: 1
 
@@ -67,3 +68,6 @@ jobs:
 
       - name: Secret scan
         run: bash ggp-appengine/tools/check-secrets.sh ggp-database
+
+      - name: Protocol & compatibility invariants
+        run: bash ggp-appengine/tools/check-invariants.sh --repo ggp-database

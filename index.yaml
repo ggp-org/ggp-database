@@ -78,6 +78,14 @@ indexes:
 
   - kind: CondensedMatch
     properties:
+      - name: hashedMatchHostPK
+      - name: isCompleted
+      - name: isAborted
+      - name: startTime
+        direction: desc
+
+  - kind: CondensedMatch
+    properties:
       - name: playerNamesFromHost
       - name: startTime
 

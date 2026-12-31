@@ -157,8 +157,26 @@ public final class DatabaseServer {
         });
 
         // SSE live updates (replaces retired GAE Channel API; 50s graceful close under Firebase's 60s timeout)
-        javalin.get("/events/match/{matchId}", ctx -> streamSse(ctx, "match:" + ctx.pathParam("matchId")));
-        javalin.get("/events/query/*", ctx -> streamSse(ctx, "query:" + ctx.path().substring("/events/query/".length())));
+        javalin.get("/events/match/{matchId}", ctx -> {
+            String matchId = ctx.pathParam("matchId");
+            if (!isValidMatchTopicId(matchId)) {
+                applyHeaders(ctx, SecurityHeaders.apiDefaults());
+                ctx.status(400).contentType("application/json; charset=utf-8")
+                    .result("{\"error\":\"Invalid match event topic\"}");
+                return;
+            }
+            streamSse(ctx, "match:" + matchId);
+        });
+        javalin.get("/events/query/*", ctx -> {
+            String queryTail = ctx.path().substring("/events/query/".length());
+            if (!isValidQueryTopic(queryTail)) {
+                applyHeaders(ctx, SecurityHeaders.apiDefaults());
+                ctx.status(400).contentType("application/json; charset=utf-8")
+                    .result("{\"error\":\"Invalid query event topic\"}");
+                return;
+            }
+            streamSse(ctx, "query:" + queryTail);
+        });
 
         // OIDC-authenticated Cloud Pub/Sub push endpoint (replaces unauthenticated /ingest_match & HTTP PuSH)
         javalin.post("/internal/pubsub/matches", this::handlePubSubPush);
@@ -171,6 +189,23 @@ public final class DatabaseServer {
         });
 
         return javalin;
+    }
+
+    static boolean isValidMatchTopicId(String id) {
+        return id != null && !id.isEmpty() && id.length() <= 128
+            && id.matches("[A-Za-z0-9._-]+");
+    }
+
+    static boolean isValidQueryTopic(String query) {
+        if (query == null || query.isEmpty() || query.length() > 256) {
+            return false;
+        }
+        return query.startsWith("filter,")
+            || query.startsWith("filterPlayer,")
+            || query.startsWith("filterGame,")
+            || query.startsWith("filterTournament,")
+            || query.startsWith("filterActive,")
+            || query.startsWith("filterActiveSet,");
     }
 
     private void streamSse(Context ctx, String topic) {
@@ -208,15 +243,26 @@ public final class DatabaseServer {
     private void handlePubSubPush(Context ctx) {
         if (!requireOidc(ctx)) return;
         try {
-            JsonNode envelope = MAPPER.readTree(ctx.body());
-            JsonNode messageNode = envelope.path("message");
-            String encodedData = messageNode.path("data").asText("");
-            if (encodedData.isEmpty()) {
-                ctx.status(400).result("{\"error\":\"Missing Pub/Sub message data\"}");
+            JsonNode envelope;
+            JsonNode event;
+            try {
+                envelope = MAPPER.readTree(ctx.body());
+                JsonNode messageNode = envelope.path("message");
+                String encodedData = messageNode.path("data").asText("");
+                if (encodedData.isEmpty()) {
+                    LOG.warn("Ignoring Pub/Sub message with empty data");
+                    ctx.status(204);
+                    return;
+                }
+                String decoded = new String(Base64.getDecoder().decode(encodedData), StandardCharsets.UTF_8);
+                event = MAPPER.readTree(decoded);
+            } catch (IllegalArgumentException | com.fasterxml.jackson.core.JsonProcessingException e) {
+                // Permanent poison message: ack so Pub/Sub does not retry forever.
+                LOG.warn("Ignoring malformed Pub/Sub envelope/payload: {}", e.getMessage());
+                ctx.status(204);
                 return;
             }
-            String decoded = new String(Base64.getDecoder().decode(encodedData), StandardCharsets.UTF_8);
-            JsonNode event = MAPPER.readTree(decoded);
+
             String matchUrl = event.path("matchURL").asText("");
             if (matchUrl.isBlank() || !isAllowedMatchUrl(matchUrl)) {
                 LOG.warn("Rejected disallowed matchURL from Pub/Sub: {}", matchUrl);
@@ -224,27 +270,45 @@ public final class DatabaseServer {
                 return;
             }
 
-            // Fetch authoritative match JSON over SSRF-safe HTTP client
-            SsrfSafeHttpClient.HttpResult fetchResult = httpClient.get(URI.create(matchUrl));
+            String matchKey = extractMatchKeyFromUrl(matchUrl);
+            if (matchKey.isEmpty()) {
+                LOG.warn("Rejected matchURL without match key from Pub/Sub: {}", matchUrl);
+                ctx.status(204);
+                return;
+            }
+            String canonicalFetchUrl = "https://matches.ggp.org/matches/" + matchKey + "/";
+
+            // Fetch authoritative match JSON over SSRF-safe HTTP client (always HTTPS canonical host)
+            SsrfSafeHttpClient.HttpResult fetchResult = httpClient.get(URI.create(canonicalFetchUrl));
+            if (fetchResult.statusCode() == 404) {
+                LOG.warn("Ignoring Pub/Sub notification for missing match {}", canonicalFetchUrl);
+                ctx.status(204);
+                return;
+            }
             if (fetchResult.statusCode() != 200) {
                 ctx.status(503).result("{\"error\":\"Match fetch failed\"}");
                 return;
             }
 
             if (datastore != null) {
-                Key key = datastore.newKeyFactory().setKind(CondensedMatchCodec.KIND).newKey(matchUrl);
-                Entity condensed = CondensedMatchCodec.fromFullMatchJson(key, matchUrl, fetchResult.bodyUtf8());
+                String entityUrl = resolveCanonicalEntityUrl(matchKey, canonicalFetchUrl);
+                Key key = datastore.newKeyFactory().setKind(CondensedMatchCodec.KIND).newKey(entityUrl);
+                Entity condensed;
+                try {
+                    condensed = CondensedMatchCodec.fromFullMatchJson(key, entityUrl, fetchResult.bodyUtf8());
+                } catch (external.JSON.JSONException | IllegalArgumentException e) {
+                    LOG.warn("Ignoring unparseable match payload {}: {}", canonicalFetchUrl, e.getMessage());
+                    ctx.status(204);
+                    return;
+                }
                 datastore.put(condensed);
 
                 String matchId = DatastoreClients.getStringOrDefault(condensed, "matchId", "");
-                String matchKey = extractMatchKeyFromUrl(matchUrl);
                 String hostHash = DatastoreClients.getStringOrDefault(condensed, "hashedMatchHostPK", "");
                 String gameMetaUrl = DatastoreClients.getStringOrDefault(condensed, "gameMetaURL", "");
                 String eventJson = CondensedMatchCodec.toJson(condensed).toString();
 
-                if (!matchKey.isEmpty()) {
-                    sseBroadcaster.publish("match:" + matchKey, "update", eventJson);
-                }
+                sseBroadcaster.publish("match:" + matchKey, "update", eventJson);
                 if (!matchId.isEmpty() && !matchId.equals(matchKey)) {
                     sseBroadcaster.publish("match:" + matchId, "update", eventJson);
                 }
@@ -272,6 +336,15 @@ public final class DatabaseServer {
             LOG.error("Pub/Sub ingestion error", e);
             ctx.status(500).result("{\"error\":\"Ingestion failed\"}");
         }
+    }
+
+    private String resolveCanonicalEntityUrl(String matchKey, String canonicalHttpsUrl) {
+        String legacyHttpUrl = "http://matches.ggp.org/matches/" + matchKey + "/";
+        Key legacyKey = datastore.newKeyFactory().setKind(CondensedMatchCodec.KIND).newKey(legacyHttpUrl);
+        if (datastore.get(legacyKey) != null) {
+            return legacyHttpUrl;
+        }
+        return canonicalHttpsUrl;
     }
 
     private boolean isAllowedMatchUrl(String rawUrl) {

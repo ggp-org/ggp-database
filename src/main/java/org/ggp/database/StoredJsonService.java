@@ -66,12 +66,20 @@ public final class StoredJsonService {
         }
         String matchId = parts[0];
         String playerName = parts[1];
-        // Legacy MatchLog keys used http://matches.ggp.org/matches/<id>/
-        Optional<String> legacy = load("MatchLog", playerName + "_http://matches.ggp.org/matches/" + matchId + "/");
-        if (legacy.isPresent()) {
-            return legacy;
+        // Legacy MatchLog keys used http://matches.ggp.org/matches/<id>/ (plus https and matchbox variants).
+        String[] prefixes = {
+            "http://matches.ggp.org/matches/",
+            "https://matches.ggp.org/matches/",
+            "http://matchbox.ggp.org/matches/",
+            "https://matchbox.ggp.org/matches/"
+        };
+        for (String prefix : prefixes) {
+            Optional<String> found = load("MatchLog", playerName + "_" + prefix + matchId + "/");
+            if (found.isPresent()) {
+                return found;
+            }
         }
-        return load("MatchLog", playerName + "_https://matches.ggp.org/matches/" + matchId + "/");
+        return Optional.empty();
     }
 
     private Optional<String> load(String kind, String keyName) {

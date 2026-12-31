@@ -4,9 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.cloud.datastore.Datastore;
 import com.google.cloud.datastore.Entity;
+import com.google.cloud.datastore.EntityQuery;
 import com.google.cloud.datastore.Key;
 import com.google.cloud.datastore.Query;
 import com.google.cloud.datastore.QueryResults;
+import com.google.cloud.datastore.StructuredQuery.PropertyFilter;
 import com.google.cloud.datastore.StringValue;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.BlobInfo;
@@ -125,18 +127,17 @@ public final class StatsJobMain {
         Storage storage = StorageOptions.getDefaultInstance().getService();
 
         OverallAccumulator acc = new OverallAccumulator(targetHostHash);
-        Query<Entity> query = Query.newEntityQueryBuilder()
-            .setKind(CondensedMatchCodec.KIND)
-            .build();
-        QueryResults<Entity> results = datastore.run(query);
+        EntityQuery.Builder qb = Query.newEntityQueryBuilder()
+            .setKind(CondensedMatchCodec.KIND);
+        if (!targetHostHash.isEmpty()) {
+            qb.setFilter(PropertyFilter.eq("hashedMatchHostPK", targetHostHash));
+        }
+        QueryResults<Entity> results = datastore.run(qb.build());
         long scanned = 0;
         while (results.hasNext()) {
             Entity entity = results.next();
             scanned++;
-            String hostHash = DatastoreClients.getStringOrDefault(entity, "hashedMatchHostPK", "");
-            if (targetHostHash.isEmpty() || targetHostHash.equals(hostHash)) {
-                acc.record(entity);
-            }
+            acc.record(entity);
             if (scanned % 50_000 == 0) {
                 LOG.info("Scanned {} CondensedMatch entities (matched {})", scanned, acc.totalMatches);
             }

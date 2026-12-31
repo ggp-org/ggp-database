@@ -73,6 +73,7 @@ public final class MatchQueryService {
         }
 
         List<Filter> filters = new ArrayList<>();
+        String gameMetaParam = null;
         switch (verb) {
             case "filter" -> {}
             case "filterPlayer" -> {
@@ -81,7 +82,7 @@ public final class MatchQueryService {
             }
             case "filterGame" -> {
                 if (params.isEmpty() || params.peek().isEmpty()) return null;
-                filters.add(PropertyFilter.eq("gameMetaURL", params.pop()));
+                gameMetaParam = params.pop();
             }
             case "filterTournament" -> {
                 if (params.isEmpty() || params.peek().isEmpty()) return null;
@@ -120,6 +121,42 @@ public final class MatchQueryService {
             return response;
         }
 
+        String cursorStr = (!params.isEmpty() && !params.peek().isBlank()) ? params.pop() : null;
+        if (gameMetaParam != null) {
+            List<String> gameUrls = gameMetaSchemeVariants(gameMetaParam);
+            if (gameUrls.size() > 1 && cursorStr == null) {
+                Map<String, Entity> merged = new LinkedHashMap<>();
+                for (String url : gameUrls) {
+                    List<Filter> variantFilters = new ArrayList<>(filters);
+                    variantFilters.add(PropertyFilter.eq("gameMetaURL", url));
+                    EntityQuery.Builder qb = Query.newEntityQueryBuilder()
+                        .setKind(CondensedMatchCodec.KIND)
+                        .setOrderBy(OrderBy.desc("startTime"))
+                        .setLimit(limit);
+                    if (variantFilters.size() == 1) {
+                        qb.setFilter(variantFilters.get(0));
+                    } else {
+                        qb.setFilter(CompositeFilter.and(
+                            variantFilters.get(0),
+                            variantFilters.subList(1, variantFilters.size()).toArray(Filter[]::new)
+                        ));
+                    }
+                    collectEntities(qb.build(), merged);
+                }
+                List<Entity> sorted = new ArrayList<>(merged.values());
+                sorted.sort(Comparator.comparingLong(
+                    (Entity e) -> DatastoreClients.getLong(e, "startTime").orElse(0L)
+                ).reversed());
+                int outCount = Math.min(limit, sorted.size());
+                for (int i = 0; i < outCount; i++) {
+                    matches.add(CondensedMatchCodec.toJson(sorted.get(i)));
+                }
+                response.put("queryCursor", "");
+                return response;
+            }
+            filters.add(PropertyFilter.eq("gameMetaURL", gameMetaParam));
+        }
+
         EntityQuery.Builder qb = Query.newEntityQueryBuilder()
             .setKind(CondensedMatchCodec.KIND)
             .setOrderBy(OrderBy.desc("startTime"))
@@ -129,9 +166,9 @@ public final class MatchQueryService {
         } else if (filters.size() > 1) {
             qb.setFilter(CompositeFilter.and(filters.get(0), filters.subList(1, filters.size()).toArray(Filter[]::new)));
         }
-        if (!params.isEmpty() && !params.peek().isBlank()) {
+        if (cursorStr != null) {
             try {
-                qb.setStartCursor(Cursor.fromUrlSafe(params.pop()));
+                qb.setStartCursor(Cursor.fromUrlSafe(cursorStr));
             } catch (IllegalArgumentException e) {
                 return null;
             }
@@ -156,6 +193,19 @@ public final class MatchQueryService {
         }
         response.put("queryCursor", nextCursor);
         return response;
+    }
+
+    static List<String> gameMetaSchemeVariants(String rawUrl) {
+        if (rawUrl == null) {
+            return List.of();
+        }
+        if (rawUrl.startsWith("http://games.ggp.org/")) {
+            return List.of(rawUrl, "https://" + rawUrl.substring("http://".length()));
+        }
+        if (rawUrl.startsWith("https://games.ggp.org/")) {
+            return List.of(rawUrl, "http://" + rawUrl.substring("https://".length()));
+        }
+        return List.of(rawUrl);
     }
 
     private ObjectNode runLogQuery(String rpc) {
